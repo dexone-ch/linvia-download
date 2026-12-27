@@ -1,0 +1,24 @@
+Linvia - Ein Produkt der DexOne GmbH
+
+Linvia verwendet folgende freie Software:
+
+FreeRDP 3.35.0            Apache License 2.0                 https://www.freerdp.com
+Qt 6.8.3 (Mac: 6.10.3)    GNU LGPL Version 3                 https://www.qt.io
+LibreSSL 4.3.3            OpenSSL-, SSLeay- und ISC-Lizenz   https://www.libressl.org
+zlib 1.3.1                zlib-Lizenz                        https://zlib.net
+libusb 1.0.30             GNU LGPL Version 2.1 (nur Mac)     https://libusb.info
+pdfium 8230               Apache License 2.0 (nur Windows)   https://pdfium.googlesource.com/pdfium
+Inter (Schrift)           SIL Open Font License 1.1          https://rsms.me/inter
+GCC-Laufzeitbibliotheken  GPL 3 mit Runtime Library Exception (nur Windows)  https://gcc.gnu.org
+
+Qt liegt als eigene, austauschbare Bibliotheken bei. Den Quelltext der verwendeten Fassungen gibt es
+unter den genannten Adressen, auf Anfrage auch bei der DexOne GmbH.
+libusb steckt im kleinen Zusatzprogramm «linvia-usb». Dessen Quelltext und die Anleitung zum Bauen liegen beim
+Download auf GitHub (quellen/mac-usb), damit lässt es sich mit einer anderen Fassung von libusb neu bauen.
+Die Lizenzen der Teile von pdfium stehen unter Windows in der Datei LIZENZ-pdfium.txt im Programmordner.
+
+Das Server-Paket enthält zusätzlich:
+
+xrdp 0.10.8               Apache License 2.0                 https://www.xrdp.org
+xorgxrdp 0.10.5           MIT-Lizenz (X11)                   https://github.com/neutrinolabs/xorgxrdp
+Beide sind aus den Debian-Quellen gebaut, mit den Änderungen in quellen/server-xrdp: linvia-scharf.patch, linvia-tempo.patch und linvia-geraete.patch (xrdp), linvia-grafik.patch (xorgxrdp).
