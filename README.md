@@ -4,6 +4,8 @@ Der Linux-Desktop, der Windows-PC und einzelne Programme auf Ihrem Mac oder PC. 
 
 **[Neuste Fassung herunterladen](https://github.com/dexone-ch/linvia-download/releases/latest)**
 
+Mehr über Linvia und Anleitungen: [linvia.dexone.ch](https://linvia.dexone.ch/)
+
 | Gerät | Datei |
 | --- | --- |
 | Mac mit Apple-Chip, ab macOS 13 | `Linvia-Mac.dmg` |
