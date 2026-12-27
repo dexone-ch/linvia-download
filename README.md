@@ -12,7 +12,7 @@ Mehr über Linvia und Anleitungen: [linvia.dexone.ch](https://linvia.dexone.ch/)
 | Windows, ab Windows 10, 64 Bit | `Linvia-Windows.exe` |
 | Server mit Ubuntu 24.04 | `Linvia-Server-Ubuntu-24.04.tar.gz` |
 
-Linvia ist gratis und in der Testphase. Fragen und Rückmeldungen gerne an info@dexone.ch.
+Linvia ist gratis. Fragen und Rückmeldungen gerne an info@dexone.ch.
 
 > Den Desktop (Port 3389) und die Verwaltung (Port 9090) nie im Router freigeben. Linvia ist für den Zugriff über ein VPN gemacht.
 
