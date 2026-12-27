@@ -1,0 +1,29 @@
+--- a/module/rdpCapture.c
++++ b/module/rdpCapture.c
+@@ -1401,11 +1401,9 @@
+     if (clientCon->dev->glamor)
+     {
+ #if defined(XORGXRDP_GLAMOR)
+-        if ((mode == 2) || (mode == 4))
+-        {
+-            return rdpEglCaptureRfx(clientCon, in_reg, out_rects,
+-                                    num_out_rects, id);
+-        }
++        /* The gpu only draws. Small gpus are too slow for color conversion
++           and crc of the whole screen, and rdpEglCaptureRfx waits for the
++           gpu once per tile. So read the damaged area once, cpu does the rest */
+         copy_vmem(clientCon->dev, in_reg);
+ #endif
+     }
+--- a/module/rdpClientCon.c
++++ b/module/rdpClientCon.c
+@@ -3017,7 +3017,8 @@
+     /* use two separate delays in order to limit the update rate and wait a bit
+        for more changes before sending an update. Always waiting the longer
+        delay would introduce unnecessarily much latency. */
+-    msToWait = MIN_MS_TO_WAIT_FOR_MORE_UPDATES;
++    /* with a gpu the compositor delivers complete frames, nothing to wait for */
++    msToWait = clientCon->dev->glamor ? 1 : MIN_MS_TO_WAIT_FOR_MORE_UPDATES;
+     minNextUpdateTime = clientCon->lastUpdateTime + clientCon->dev->msFrameInterval;
+     /* the first check is to gracefully handle the infrequent case of
+        the time wrapping around */

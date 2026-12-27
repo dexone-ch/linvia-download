@@ -1,0 +1,303 @@
+--- a/xrdp/xrdp_encoder.c
++++ b/xrdp/xrdp_encoder.c
+@@ -22,6 +22,8 @@
+ #include <config_ac.h>
+ #endif
+ 
++#include <pthread.h>
++
+ #include "xrdp_encoder.h"
+ #include "xrdp.h"
+ #include "ms-rdpbcgr.h"
+@@ -401,9 +403,14 @@
+ #ifdef XRDP_RFXCODEC
+     for (index = 0; index < 16; index++)
+     {
+-        if (self->codec_handle_prfx_gfx[index] != NULL)
++        int part;
++        for (part = 0; part < XRDP_PRFX_PARTS; part++)
+         {
+-            rfxcodec_encode_destroy(self->codec_handle_prfx_gfx[index]);
++            if (self->codec_handle_prfx_gfx[index][part] != NULL)
++            {
++                rfxcodec_encode_destroy(
++                    self->codec_handle_prfx_gfx[index][part]);
++            }
+         }
+     }
+     if (self->codec_handle_rfx != NULL)
+@@ -1043,6 +1050,68 @@
+ #endif
+ }
+ 
++#ifdef XRDP_RFXCODEC
++#define PRFX_MAX_CHUNKS 64
++
++/* some of the tiles of one frame, with an encoder of their own */
++struct prfx_part
++{
++    void *handle;
++    char *data;
++    int width;
++    int height;
++    struct rfx_rect *rects;
++    int num_rects;
++    struct rfx_tile *tiles;
++    int num_tiles;
++    const char *quants;
++    int num_quants;
++    int max_bytes;
++    pthread_t thread;
++    int running;
++    int num_chunks;
++    char *chunks[PRFX_MAX_CHUNKS];
++    int bytes[PRFX_MAX_CHUNKS];
++};
++
++/*****************************************************************************/
++static void *
++prfx_part_encode(void *arg)
++{
++    struct prfx_part *part = (struct prfx_part *)arg;
++    int written = 0;
++
++    while (written < part->num_tiles && part->num_chunks < PRFX_MAX_CHUNKS)
++    {
++        int bytes = part->max_bytes;
++        int tiles;
++        char *chunk = g_new(char, bytes);
++
++        if (chunk == NULL)
++        {
++            break;
++        }
++        tiles = rfxcodec_encode(part->handle, chunk, &bytes, part->data,
++                                part->width, part->height,
++                                ((part->width + 63) & ~63) * 4,
++                                part->rects, part->num_rects,
++                                part->tiles + written,
++                                part->num_tiles - written,
++                                part->quants, part->num_quants);
++        if (tiles < 1)
++        {
++            g_free(chunk);
++            break;
++        }
++        written += tiles;
++        part->chunks[part->num_chunks] = chunk;
++        part->bytes[part->num_chunks] = bytes;
++        part->num_chunks++;
++    }
++    return NULL;
++}
++#endif
++
+ /*****************************************************************************/
+ static struct stream *
+ gfx_wiretosurface2(struct xrdp_encoder *self,
+@@ -1062,14 +1131,13 @@
+     short top;
+     short width;
+     short height;
+-    char *bitmap_data;
+-    int bitmap_data_length;
+     struct rfx_tile *tiles;
++    struct rfx_tile *part_tiles;
+     struct rfx_rect *rfxrects;
+-    int tiles_compressed;
++    struct prfx_part *parts;
+     int flags;
+-    int total_tiles;
+-    int tiles_written;
++    int chunk;
++    int ok;
+     int mon_index;
+ 
+     if (!s_check_rem(in_s, 15))
+@@ -1173,80 +1241,111 @@
+             return NULL;
+         }
+     }
+-    if (self->codec_handle_prfx_gfx[mon_index] == NULL)
++    for (index = 0; index < XRDP_PRFX_PARTS; index++)
+     {
+-        self->codec_handle_prfx_gfx[mon_index] = rfxcodec_encode_create(
+-                width,
+-                height,
+-                RFX_FORMAT_YUV,
+-                RFX_FLAGS_RLGR1 | RFX_FLAGS_PRO1);
+-        if (self->codec_handle_prfx_gfx[mon_index] == NULL)
++        if (self->codec_handle_prfx_gfx[mon_index][index] == NULL)
+         {
+-            g_free(tiles);
+-            g_free(rfxrects);
+-            return NULL;
++            self->codec_handle_prfx_gfx[mon_index][index] =
++                rfxcodec_encode_create(width, height, RFX_FORMAT_YUV,
++                                       RFX_FLAGS_RLGR1 | RFX_FLAGS_PRO1);
++            if (self->codec_handle_prfx_gfx[mon_index][index] == NULL)
++            {
++                g_free(tiles);
++                g_free(rfxrects);
++                return NULL;
++            }
+         }
+     }
+-    bitmap_data_length = self->max_compressed_bytes;
+-    bitmap_data = g_new(char, bitmap_data_length);
+-    if (bitmap_data == NULL)
++    parts = g_new0(struct prfx_part, XRDP_PRFX_PARTS);
++    part_tiles = g_new(struct rfx_tile, num_rects_c * XRDP_PRFX_PARTS);
++    if (parts == NULL || part_tiles == NULL)
+     {
++        g_free(parts);
++        g_free(part_tiles);
+         g_free(tiles);
+         g_free(rfxrects);
+         return NULL;
+     }
+-    rv = NULL;
+-    tiles_written = 0;
+-    total_tiles = num_rects_c;
+-    for (;;)
+-    {
+-        tiles_compressed =
+-            rfxcodec_encode(self->codec_handle_prfx_gfx[mon_index],
+-                            bitmap_data,
+-                            &bitmap_data_length,
+-                            enc->u.gfx.data,
+-                            width, height,
+-                            ((width + 63) & ~63) * 4,
+-                            rfxrects, num_rects_d,
+-                            tiles + tiles_written, total_tiles - tiles_written,
+-                            self->quants, self->num_quants);
+-        if (tiles_compressed < 1)
++    for (index = 0; index < XRDP_PRFX_PARTS; index++)
++    {
++        parts[index].handle = self->codec_handle_prfx_gfx[mon_index][index];
++        parts[index].data = enc->u.gfx.data;
++        parts[index].width = width;
++        parts[index].height = height;
++        parts[index].rects = rfxrects;
++        parts[index].num_rects = num_rects_d;
++        parts[index].tiles = part_tiles + index * num_rects_c;
++        parts[index].quants = self->quants;
++        parts[index].num_quants = self->num_quants;
++        parts[index].max_bytes = self->max_compressed_bytes;
++    }
++    /* The encoder remembers the last content of a tile, so one row of tiles
++     * always belongs to the same encoder */
++    for (index = 0; index < num_rects_c; index++)
++    {
++        struct prfx_part *part =
++                &parts[(tiles[index].y / 64) % XRDP_PRFX_PARTS];
++        part->tiles[part->num_tiles++] = tiles[index];
++    }
++    for (index = 1; index < XRDP_PRFX_PARTS; index++)
++    {
++        /* small updates are faster without threads */
++        if (num_rects_c >= 48 && parts[index].num_tiles > 0)
+         {
+-            break;
++            parts[index].running =
++                pthread_create(&parts[index].thread, NULL,
++                               prfx_part_encode, parts + index) == 0;
+         }
+-        tiles_written += tiles_compressed;
+-        rv = xrdp_egfx_wire_to_surface2(bulk, surface_id,
+-                                        codec_id, codec_context_id,
+-                                        pixel_format,
+-                                        bitmap_data, bitmap_data_length);
+-        if (rv == NULL)
++    }
++    for (index = 0; index < XRDP_PRFX_PARTS; index++)
++    {
++        if (parts[index].running)
+         {
+-            break;
++            pthread_join(parts[index].thread, NULL);
+         }
+-        LOG_DEVEL(LOG_LEVEL_ERROR, "gfx_wiretosurface2: "
+-                  "tiles_compressed %d total_tiles %d tiles_written %d",
+-                  tiles_compressed, total_tiles,
+-                  tiles_written);
+-        if (tiles_written >= total_tiles)
++        else
+         {
+-            /* ok, done with last tile set */
+-            break;
++            prfx_part_encode(parts + index);
+         }
+-        /* we have another tile set, send this one to main thread */
+-        if (gfx_send_done(self, enc, (int)(rv->end - rv->data), 0,
+-                          rv->data, 0, 0, 0) != 0)
++    }
++    rv = NULL;
++    ok = 1;
++    for (index = 0; index < XRDP_PRFX_PARTS; index++)
++    {
++        for (chunk = 0; chunk < parts[index].num_chunks; chunk++)
+         {
+-            free_stream(rv);
+-            rv = NULL;
+-            break;
++            /* we have another tile set, send the last one to main thread */
++            if (ok && rv != NULL)
++            {
++                if (gfx_send_done(self, enc, (int)(rv->end - rv->data), 0,
++                                  rv->data, 0, 0, 0) != 0)
++                {
++                    free_stream(rv);
++                    ok = 0;
++                }
++                else
++                {
++                    /* don't call free_stream() here so s->data is valid */
++                    g_free(rv);
++                }
++                rv = NULL;
++            }
++            if (ok)
++            {
++                rv = xrdp_egfx_wire_to_surface2(bulk, surface_id,
++                                                codec_id, codec_context_id,
++                                                pixel_format,
++                                                parts[index].chunks[chunk],
++                                                parts[index].bytes[chunk]);
++                ok = rv != NULL;
++            }
++            g_free(parts[index].chunks[chunk]);
+         }
+-        g_free(rv); /* don't call free_stream() here so s->data is valid */
+-        rv = NULL;
+-        bitmap_data_length = self->max_compressed_bytes;
+     }
++    g_free(parts);
++    g_free(part_tiles);
+     g_free(tiles);
+     g_free(rfxrects);
+-    g_free(bitmap_data);
+     return rv;
+ #else
+     (void)self;
+--- a/xrdp/xrdp_encoder.h
++++ b/xrdp/xrdp_encoder.h
+@@ -25,6 +25,9 @@
+     int connection_type, int *flags_ptr);
+ 
+ /* for codec mode operations */
++/* number of threads that compress one RemoteFX progressive frame */
++#define XRDP_PRFX_PARTS 4
++
+ struct xrdp_encoder
+ {
+     struct xrdp_mm *mm;
+@@ -43,7 +46,7 @@
+     void *codec_handle_rfx;
+     void *codec_handle_jpg;
+     void *codec_handle_h264;
+-    void *codec_handle_prfx_gfx[16];
++    void *codec_handle_prfx_gfx[16][XRDP_PRFX_PARTS];
+     void *codec_handle_h264_gfx[16];
+     int frame_id_client; /* last frame id received from client */
+     int frame_id_server; /* last frame id received from Xorg */

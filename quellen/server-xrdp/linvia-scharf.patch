@@ -1,0 +1,71 @@
+Description: Linvia: feinste RemoteFX-Stufe, H.264 auf Wunsch des Clients
+Forwarded: no
+--- a/xrdp/xrdp_encoder.c
++++ b/xrdp/xrdp_encoder.c
+@@ -61,11 +61,11 @@
+  * https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdprfx/3e9c8af4-7539-4c9d-95de-14b1558b902c
+  */
+ 
+-/* standard quality */
++/* standard quality; Linvia: finest steps, sharp text and full colour */
+ static const unsigned char g_rfx_quantization_values_std[] =
+ {
+-    0x66, 0x66, 0x77, 0x87, 0x98,
+-    0x76, 0x77, 0x88, 0x98, 0x99
++    0x66, 0x66, 0x66, 0x66, 0x66,
++    0x66, 0x66, 0x66, 0x66, 0x66
+ };
+ 
+ /* low quality */
+--- a/xrdp/xrdp_mm.c
++++ b/xrdp/xrdp_mm.c
+@@ -1388,6 +1388,7 @@
+     int index;
+     int best_h264_index;
+     int best_pro_index;
++    int thin_client = 0;
+     int error;
+     int version;
+     int flags;
+@@ -1431,6 +1432,11 @@
+         flags = ver_flags[index].flags;
+         LOG(LOG_LEVEL_INFO, "  version 0x%8.8x flags 0x%8.8x (index: %d)",
+             version, flags, index);
++        if (version == XR_RDPGFX_CAPVERSION_8 &&
++                (flags & XR_RDPGFX_CAPS_FLAG_THINCLIENT))
++        {
++            thin_client = 1; /* Linvia: this client asks for H.264 */
++        }
+         switch (version)
+         {
+             case XR_RDPGFX_CAPVERSION_8: /* FALLTHROUGH */
+@@ -1476,7 +1482,15 @@
+ 
+     LOG(LOG_LEVEL_INFO, "Codec search order is %s",
+         tconfig_codec_order_to_str(co, cobuff, sizeof(cobuff)));
+-    for (index = 0 ; index < co->codec_count ; ++index)
++#if defined(XRDP_H264)
++    if (thin_client && best_h264_index >= 0)
++    {
++        LOG(LOG_LEVEL_INFO, "Matched H264 mode (requested by client)");
++        best_index = best_h264_index;
++        self->egfx_flags = XRDP_EGFX_H264;
++    }
++#endif
++    for (index = 0 ; best_index < 0 && index < co->codec_count ; ++index)
+     {
+ #if defined(XRDP_H264)
+         if (co->codecs[index] == XTC_H264 && best_h264_index >= 0)
+--- a/xrdp/xrdp_encoder_x264.c
++++ b/xrdp/xrdp_encoder_x264.c
+@@ -159,6 +159,10 @@
+             xe->x264_params.i_fps_num = xg->x264_param[ct].fps_num;
+             xe->x264_params.i_fps_den = xg->x264_param[ct].fps_den;
+             xe->x264_params.rc.i_rc_method = X264_RC_CRF;
++            /* Linvia: the YUV data is BT.709 full range, say so in the stream.
++             * Without this, macOS clients expand 16..235 and clip light greys */
++            xe->x264_params.vui.b_fullrange = 1;
++            xe->x264_params.vui.i_colmatrix = 1;
+             xe->x264_params.rc.i_vbv_max_bitrate = xg->x264_param[ct].vbv_max_bitrate;
+             xe->x264_params.rc.i_vbv_buffer_size = xg->x264_param[ct].vbv_buffer_size;
+             x264_param_apply_profile(&(xe->x264_params),

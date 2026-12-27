@@ -1,0 +1,168 @@
+--- a/sesman/chansrv/chansrv.c
++++ b/sesman/chansrv/chansrv.c
+@@ -1617,8 +1617,12 @@
+                 /* disconnect */
+                 list_remove_item(g_api_con_trans_list, api_con_index);
+                 ad = (struct xrdp_api_data *) (ltran->callback_data);
+-                if (ad->chan_flags != 0)
++                if (ad->chan_flags != 0 &&
++                        g_drdynvcs[ad->chan_id].xrdp_api_trans == ltran &&
++                        g_drdynvcs[ad->chan_id].status !=
++                        CHANSRV_DRDYNVC_STATUS_CLOSED)
+                 {
++                    /* a refused channel is closed already */
+                     chansrv_drdynvc_close(ad->chan_id);
+                 }
+                 for (drdynvc_index = 0;
+@@ -1669,6 +1673,37 @@
+ }
+ 
+ /*****************************************************************************/
++/* The client is gone and its dynamic channels with it. Tell the programs
++ * using them, and make the channel ids available for the next client */
++static void
++end_dynamic_channels(void)
++{
++    int index;
++    struct trans *ltran;
++    struct xrdp_api_data *ad;
++
++    for (index = g_api_con_trans_list->count - 1; index >= 0; index--)
++    {
++        ltran = (struct trans *) list_get_item(g_api_con_trans_list, index);
++        ad = (ltran == NULL) ? NULL :
++             (struct xrdp_api_data *) (ltran->callback_data);
++        if (ad != NULL && ad->chan_flags != 0)
++        {
++            list_remove_item(g_api_con_trans_list, index);
++            vc_dechunker_free(ad->vc_dc);
++            g_free(ad);
++            trans_delete(ltran);
++        }
++    }
++    for (index = 0; index < DRDYNVC_CHANNEL_COUNT; index++)
++    {
++        dyn_dechunker_free(g_drdynvcs[index].dc);
++        g_memset(g_drdynvcs + index, 0, sizeof(g_drdynvcs[index]));
++        g_drdynvcs[index].status = CHANSRV_DRDYNVC_STATUS_CLOSED;
++    }
++}
++
++/*****************************************************************************/
+ static void
+ deinit_all_modules(void)
+ {
+@@ -1745,6 +1780,7 @@
+                     /* delete g_con_trans */
+                     trans_delete(g_con_trans);
+                     g_con_trans = 0;
++                    end_dynamic_channels();
+                     /* Tell any xrdpapi listeners the session is
+                      * disconnected.  The previous state is guaranteed
+                      * to be 'connected' at this point */
+--- a/sesman/chansrv/devredir.c
++++ b/sesman/chansrv/devredir.c
+@@ -166,6 +166,9 @@
+         tui32 CompletionId,
+         enum NTSTATUS IoStatus);
+ 
++#define MAX_KNOWN_DRIVES 64
++static tui32 g_known_drives[MAX_KNOWN_DRIVES]; /* device id + 1, 0 is empty */
++static int devredir_known_drive(tui32 device_id, int add);
+ static void devredir_cvt_slash(char *path);
+ static int  devredir_string_ends_with(const char *string, char c);
+ 
+@@ -180,6 +183,8 @@
+     /* get a random number that will act as a unique clientID */
+     g_random((char *) &clientID, sizeof(clientID));
+ 
++    g_memset(g_known_drives, 0, sizeof(g_known_drives));
++
+     /* setup stream */
+     xstream_new(s, 1024);
+ 
+@@ -918,6 +923,7 @@
+     tui32 device_type;
+     tui32 device_data_len;
+     char  preferred_dos_name[9];
++    char  full_name[128];
+     enum NTSTATUS response_status;
+ 
+     /* get number of devices being announced */
+@@ -962,8 +968,18 @@
+         switch (device_type)
+         {
+             case RDPDR_DTYP_FILESYSTEM:
+-                /* At present we don't use the full name - see
+-                 * [MS-RDPEFS] 2.2.3.1 for details of the contents */
++                /* Take the full name if it is a plain string. Windows sends
++                 * UTF-16 here, then the DOS name has to do */
++                g_strncpy(full_name, preferred_dos_name,
++                          sizeof(full_name) - 1);
++                if (device_data_len > 2 &&
++                        device_data_len <= sizeof(full_name) &&
++                        s->p[device_data_len - 1] == 0 &&
++                        strlen(s->p) == device_data_len - 1 &&
++                        strchr(s->p, '/') == NULL && s->p[0] != '.')
++                {
++                    g_strncpy(full_name, s->p, sizeof(full_name) - 1);
++                }
+                 xstream_skip_u8(s, device_data_len);
+ 
+                 LOG(LOG_LEVEL_INFO, "Detected remote drive '%s'",
+@@ -979,7 +995,10 @@
+ 
+                 /* create share directory in xrdp file system;    */
+                 /* think of this as the mount point for this share */
+-                xfuse_create_share(g_device_id, preferred_dos_name);
++                if (!devredir_known_drive(g_device_id, 1))
++                {
++                    xfuse_create_share(g_device_id, full_name);
++                }
+                 break;
+ 
+             case RDPDR_DTYP_SMARTCARD:
+@@ -1025,6 +1044,35 @@
+     return 0;
+ }
+ 
++/* Some clients announce their devices again when a new one is added */
++static int
++devredir_known_drive(tui32 device_id, int add)
++{
++    int i;
++    int empty = -1;
++
++    for (i = 0; i < MAX_KNOWN_DRIVES; i++)
++    {
++        if (g_known_drives[i] == device_id + 1)
++        {
++            if (add == 0)
++            {
++                g_known_drives[i] = 0;
++            }
++            return 1;
++        }
++        if (g_known_drives[i] == 0)
++        {
++            empty = i;
++        }
++    }
++    if (add != 0 && empty >= 0)
++    {
++        g_known_drives[empty] = device_id + 1;
++    }
++    return 0;
++}
++
+ static int
+ devredir_proc_client_devlist_remove_req(struct stream *s)
+ {
+@@ -1049,6 +1097,7 @@
+                 return -1;
+             }
+             xstream_rd_u32_le(s, device_id);
++            devredir_known_drive(device_id, 0);
+             xfuse_delete_share(device_id);
+         }
+     }
