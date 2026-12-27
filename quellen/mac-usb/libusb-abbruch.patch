@@ -1,0 +1,13 @@
+--- a/libusb/os/darwin_usb.c
++++ b/libusb/os/darwin_usb.c
+@@ -2745,7 +2745,9 @@
+ 
+   usbi_dbg (ctx, "handling transfer completion type %s with kernel status %d", transfer_types[transfer->type], tpriv->result);
+ 
+-  if (kIOReturnSuccess == tpriv->result || kIOReturnUnderrun == tpriv->result || kIOUSBTransactionTimeout == tpriv->result) {
++  /* Linvia: data received before an abort is real data, do not hide it from the caller */
++  if (kIOReturnSuccess == tpriv->result || kIOReturnUnderrun == tpriv->result || kIOUSBTransactionTimeout == tpriv->result ||
++      (kIOReturnAborted == tpriv->result && !is_isoc && tpriv->size <= (UInt32) (transfer->length - itransfer->transferred))) {
+     if (is_isoc && tpriv->isoc_framelist) {
+       /* copy isochronous results back */
+ 
