@@ -1,8 +1,10 @@
-<a href="https://dexone.ch/"><img src="bilder/dexone-logo.png" alt="DexOne" width="72" height="72"></a>
+<a href="https://linvia.dexone.ch/"><img src="bilder/linvia-logo.png" alt="Linvia" width="88" height="88"></a>
 
 # Linvia
 
-Der Linux-Desktop, der Windows-PC und einzelne Programme auf Ihrem Mac oder PC. Ein Produkt der [DexOne GmbH](https://dexone.ch/).
+Der Linux-Desktop, der Windows-PC und einzelne Programme auf Ihrem Mac oder PC.
+
+<a href="https://dexone.ch/"><img src="bilder/dexone-logo.png" alt="DexOne" width="24" height="24" align="top"></a> Ein Produkt der [DexOne GmbH](https://dexone.ch/)
 
 **[Neuste Fassung herunterladen](https://github.com/dexone-ch/linvia-download/releases/latest)**
 
