@@ -1,8 +1,10 @@
 #!/bin/bash
-# Baut xrdp 0.10.8 und xorgxrdp 0.10.5 fuer Ubuntu 24.04 aus den Debian-Quellen, mit vier Änderungen:
+# Baut xrdp 0.10.8 und xorgxrdp 0.10.5 fuer Ubuntu 24.04 aus den Debian-Quellen, mit sechs Änderungen:
 # linvia-scharf: feinste RemoteFX-Stufe, richtiger Farbumfang bei H.264, H.264 auf Wunsch der App
 # linvia-tempo: RemoteFX auf vier Kernen komprimieren
 # linvia-geraete: Kanäle beim Trennen beenden, Ordner im Betrieb an- und abmelden
+# linvia-bilder: Bilder in der Zwischenablage auch als PNG, sonst können Browser sie nicht einfügen
+# linvia-dateien: Dateien über 2 GB in der Zwischenablage, und ein Lesefehler statt einer still gekürzten Datei
 # linvia-grafik: ein Grafikchip zeichnet nur, das Bild wird einmal gelesen statt für jedes Kästchen
 # Installiert dafuer Bauwerkzeuge, darum am besten in einem eigenen Testsystem ausfuehren.
 # Aufruf: sudo server/xrdp/bauen.sh ZIELORDNER
@@ -25,14 +27,14 @@ apt-get -q update; apt-get -q -y install --no-install-recommends dpkg-dev devscr
 sed -i '/xrdp_0.10.8.orig.tar.gz.asc/d' xrdp_0.10.8-1.dsc
 apt-get -q -y build-dep ./xrdp_0.10.8-1.dsc
 dpkg-source --no-check -x xrdp_0.10.8-1.dsc x; cd x
-for p in linvia-scharf linvia-tempo linvia-geraete; do cp "$Q/$p.patch" debian/patches/; echo $p.patch >> debian/patches/series; done   # wendet dpkg-buildpackage selbst an
-dch -b -D noble -v 0.10.8-1~linvia24.04.4 "Feinste RemoteFX-Stufe auf mehreren Kernen, H.264 mit richtigem Farbumfang, H.264 auf Wunsch des Clients."
+for p in linvia-scharf linvia-tempo linvia-geraete linvia-bilder linvia-dateien; do cp "$Q/$p.patch" debian/patches/; echo $p.patch >> debian/patches/series; done   # wendet dpkg-buildpackage selbst an
+dch -b -D noble -v 0.10.8-1~linvia24.04.6 "Feinste RemoteFX-Stufe auf mehreren Kernen, H.264 mit richtigem Farbumfang, H.264 auf Wunsch des Clients, Bilder in der Zwischenablage als PNG, Dateien ueber 2 GB."
 dpkg-buildpackage -b -uc -us -j"$(nproc)"; cd ..
 # xorgxrdp braucht die Kopfdateien des neuen xrdp
 printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod 755 /usr/sbin/policy-rc.d
-apt-get -q -y install --no-install-recommends ./xrdp_*linvia24.04.4_amd64.deb; rm -f /usr/sbin/policy-rc.d
+apt-get -q -y install --no-install-recommends ./xrdp_*linvia24.04.6_amd64.deb; rm -f /usr/sbin/policy-rc.d
 dpkg-source --no-check -x xorgxrdp_0.10.5-2.dsc y; cd y
 apt-get -q -y build-dep . || true
 cp "$Q/linvia-grafik.patch" debian/patches/; echo linvia-grafik.patch >> debian/patches/series
 dch -b -D noble -v 1:0.10.5-2~linvia24.04.2 "Nachbau fuer Ubuntu 24.04, Bild vom Grafikchip in einem Zug lesen."; dpkg-buildpackage -b -uc -us -j"$(nproc)"; cd ..
-cp xrdp_*linvia24.04.4_amd64.deb xorgxrdp_*linvia24.04.2_amd64.deb "$Z/"; ls -la "$Z"
+cp xrdp_*linvia24.04.6_amd64.deb xorgxrdp_*linvia24.04.2_amd64.deb "$Z/"; ls -la "$Z"
