@@ -21,4 +21,4 @@ Das Server-Paket enthält zusätzlich:
 
 xrdp 0.10.8               Apache License 2.0                 https://www.xrdp.org
 xorgxrdp 0.10.5           MIT-Lizenz (X11)                   https://github.com/neutrinolabs/xorgxrdp
-Beide sind aus den Debian-Quellen gebaut, mit den Änderungen in quellen/server-xrdp: linvia-scharf.patch, linvia-tempo.patch und linvia-geraete.patch (xrdp), linvia-grafik.patch (xorgxrdp).
+Beide sind aus den Debian-Quellen gebaut, mit den Änderungen in quellen/server-xrdp: linvia-scharf.patch, linvia-tempo.patch, linvia-geraete.patch, linvia-bilder.patch und linvia-dateien.patch (xrdp), linvia-grafik.patch (xorgxrdp).
