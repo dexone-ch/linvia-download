@@ -1,0 +1,268 @@
+--- a/sesman/chansrv/clipboard.c
++++ b/sesman/chansrv/clipboard.c
+@@ -207,6 +207,7 @@
+ static Atom g_get_time_atom = 0;       /* XRDP_GET_TIME_ATOM */
+ static Atom g_utf8_atom = 0;           /* UTF8_STRING */
+ static Atom g_image_bmp_atom = 0;      /* image/bmp */
++static Atom g_image_png_atom = 0;      /* image/png */
+ static Atom g_file_atom1 = 0;          /* text/uri-list */
+ static Atom g_file_atom2 = 0;          /* x-special/gnome-copied-files */
+ static Atom g_incr_atom = 0;           /* INCR */
+@@ -243,6 +244,13 @@
+ 
+ /* Format ID assigned to "FileGroupDescriptorW" by the client */
+ static int g_file_group_descriptor_format_id = -1;
++
++/* Format ID assigned to "PNG" by the client, -1 if it has none */
++static int g_png_format_id = -1;
++
++/* image formats offered by the current X selection owner */
++static int g_s2c_has_bmp = 0;
++static int g_s2c_has_png = 0;
+ 
+ static char g_last_atom_name[256] = "";
+ 
+@@ -253,7 +261,8 @@
+ 
+ enum
+ {
+-    CB_FORMAT_FILE_GROUP_DESCRIPTOR = 0xc0bc
++    CB_FORMAT_FILE_GROUP_DESCRIPTOR = 0xc0bc,
++    CB_FORMAT_PNG = 0xc0f1
+ };
+ 
+ 
+@@ -393,6 +402,7 @@
+         g_utf8_atom = XInternAtom(g_display, "UTF8_STRING", False);
+ 
+         g_image_bmp_atom = XInternAtom(g_display, "image/bmp", False);
++        g_image_png_atom = XInternAtom(g_display, "image/png", False);
+         g_file_atom1 = XInternAtom(g_display, "text/uri-list", False);
+         g_file_atom2 = XInternAtom(g_display, "x-special/gnome-copied-files", False);
+         g_incr_atom = XInternAtom(g_display, "INCR", False);
+@@ -628,6 +638,15 @@
+                 break;
+             case XRDP_CB_BITMAP:
+                 LOG_DEVEL(LOG_LEVEL_DEBUG, "clipboard_send_format_announce: XRDP_CB_BITMAP");
++                if (g_s2c_has_png)
++                {
++                    out_uint32_le(s, CB_FORMAT_PNG);
++                    clipboard_out_utf8_as_utf16_le(s, "PNG");
++                }
++                if (!g_s2c_has_bmp)
++                {
++                    break;
++                }
+                 /* canned response for "bitmap" */
+                 out_uint32_le(s, 0x0000c004);
+                 clipboard_out_utf8_as_utf16_le(s, "Native");
+@@ -952,6 +971,7 @@
+ 
+     desc[0] = 0;
+     g_num_formatIds = 0;
++    g_png_format_id = -1;
+ 
+     // For CLIPRDR_SHORT_FORMAT_NAME, each structure must be 36 bytes. For
+     // CLIPRDR_LONG_FORMAT_NAME, it must be at least 6 (4 + terminator)
+@@ -990,6 +1010,10 @@
+         {
+             g_file_group_descriptor_format_id = formatId;
+         }
++        else if (g_strcmp(desc, "PNG") == 0)
++        {
++            g_png_format_id = formatId;
++        }
+     }
+ 
+     if ((g_num_formatIds > 0) &&
+@@ -1090,6 +1114,12 @@
+                                   g_clip_property_atom, g_wnd, CurrentTime);
+             }
+             break;
++        case CB_FORMAT_PNG:
++            LOG_DEVEL(LOG_LEVEL_DEBUG, "clipboard_process_data_request: CB_FORMAT_PNG");
++            g_clip_s2c.xrdp_clip_type = XRDP_CB_BITMAP;
++            XConvertSelection(g_display, g_clipboard_atom, g_image_png_atom,
++                              g_clip_property_atom, g_wnd, CurrentTime);
++            break;
+         case CF_UNICODETEXT:
+             if ((g_clip_s2c.xrdp_clip_type == XRDP_CB_TEXT) && g_clip_s2c.converted)
+             {
+@@ -1140,6 +1170,22 @@
+     {
+         return 0;
+     }
++    if (g_clip_c2s.type == g_image_png_atom)
++    {
++        g_free(g_clip_c2s.data);
++        g_clip_c2s.total_bytes = 0;
++        g_clip_c2s.data = (char *) g_malloc(len, 0);
++        if (g_clip_c2s.data == 0)
++        {
++            clipboard_refuse_selection(lxev);
++            return 0;
++        }
++        in_uint8a(s, g_clip_c2s.data, len);
++        g_clip_c2s.total_bytes = len;
++        g_clip_c2s.read_bytes_done = len;
++        clipboard_provide_selection_c2s(lxev, lxev->target);
++        return 0;
++    }
+     if (g_clip_c2s.type != g_image_bmp_atom)
+     {
+         return 0;
+@@ -1739,6 +1785,7 @@
+     int got_string;
+     int got_utf8;
+     int got_bmp_image;
++    int got_png_image;
+     int send_format_announce;
+     Atom got_file_atom;
+     Atom atom;
+@@ -1752,6 +1799,7 @@
+     got_string = 0;
+     got_utf8 = 0;
+     got_bmp_image = 0;
++    got_png_image = 0;
+     got_file_atom = 0;
+     send_format_announce = 0;
+     rv = 0;
+@@ -1832,6 +1880,10 @@
+                         {
+                             got_bmp_image = 1;
+                         }
++                        else if (atom == g_image_png_atom)
++                        {
++                            got_png_image = 1;
++                        }
+                         else if ((atom == g_file_atom1) || (atom == g_file_atom2))
+                         {
+                             LOG_DEVEL(LOG_LEVEL_DEBUG, "clipboard_event_selection_notify: file");
+@@ -1939,6 +1991,23 @@
+                                                                data_size - 14);
+                     }
+ 
++                }
++            }
++            else if (lxevent->target == g_image_png_atom)
++            {
++                LOG_DEVEL(LOG_LEVEL_DEBUG, "clipboard_event_selection_notify: image/png "
++                          "data_size %d", data_size);
++                if (g_clip_s2c.incr_in_progress == 0)
++                {
++                    if ((data_size < 1) ||
++                            (g_cfg->restrict_outbound_clipboard & CLIP_RESTRICT_IMAGE))
++                    {
++                        clipboard_send_data_response_failed();
++                    }
++                    else
++                    {
++                        clipboard_send_data_response_for_image(data, data_size);
++                    }
+                 }
+             }
+             else if (lxevent->target == g_file_atom1)
+@@ -2066,7 +2135,8 @@
+         }
+ 
+     }
+-    else if (got_bmp_image)
++    else if (got_bmp_image ||
++             (got_png_image && (g_cliprdr_flags & CB_USE_LONG_FORMAT_NAMES)))
+     {
+ 
+         if (g_cfg->restrict_outbound_clipboard & CLIP_RESTRICT_IMAGE)
+@@ -2076,7 +2146,9 @@
+         }
+         else
+         {
+-            g_clip_s2c.type = g_image_bmp_atom;
++            g_s2c_has_bmp = got_bmp_image;
++            g_s2c_has_png = got_png_image;
++            g_clip_s2c.type = got_bmp_image ? g_image_bmp_atom : g_image_png_atom;
+             g_clip_s2c.xrdp_clip_type = XRDP_CB_BITMAP;
+             g_clip_s2c.converted = 0;
+             g_clip_s2c.clip_time = lxevent->time;
+@@ -2121,7 +2193,7 @@
+ clipboard_event_selection_request(XEvent *xevent)
+ {
+     XSelectionRequestEvent *lxev;
+-    Atom atom_buf[10];
++    Atom atom_buf[12];
+     Atom type;
+     int atom_count;
+     int fmt;
+@@ -2168,6 +2240,14 @@
+                 atom_count++;
+             }
+         }
++        /* first, because most programs take the first image format they know */
++        if (g_png_format_id >= 0 &&
++                (g_cfg->restrict_inbound_clipboard & CLIP_RESTRICT_IMAGE) == 0)
++        {
++            LOG_DEVEL(LOG_LEVEL_DEBUG, "  reporting image/png");
++            atom_buf[atom_count] = g_image_png_atom;
++            atom_count++;
++        }
+         if (clipboard_find_format_id(CF_DIB) >= 0 &&
+                 (g_cfg->restrict_inbound_clipboard & CLIP_RESTRICT_IMAGE) == 0)
+         {
+@@ -2263,6 +2343,30 @@
+                 clipboard_send_data_request(CF_UNICODETEXT);
+             }
+ 
++        }
++        return 0;
++    }
++    else if (lxev->target == g_image_png_atom && g_png_format_id >= 0)
++    {
++        LOG_DEVEL(LOG_LEVEL_DEBUG, "clipboard_event_selection_request: image/png");
++        if (g_cfg->restrict_inbound_clipboard & CLIP_RESTRICT_IMAGE)
++        {
++            LOG(LOG_LEVEL_DEBUG,
++                "inbound clipboard image/png is restricted because of config");
++            clipboard_refuse_selection(lxev);
++        }
++        else if ((g_clip_c2s.type == lxev->target) && g_clip_c2s.converted)
++        {
++            clipboard_provide_selection_c2s(lxev, lxev->target);
++        }
++        else
++        {
++            g_memcpy(&g_saved_selection_req_event, lxev,
++                     sizeof(g_saved_selection_req_event));
++            g_clip_c2s.type = g_image_png_atom;
++            g_clip_c2s.xrdp_clip_type = XRDP_CB_BITMAP;
++            g_clip_c2s.converted = 0; /* data may still be in the other format */
++            clipboard_send_data_request(g_png_format_id);
+         }
+         return 0;
+     }
+@@ -2299,6 +2403,7 @@
+                      sizeof(g_saved_selection_req_event));
+             g_clip_c2s.type = g_image_bmp_atom;
+             g_clip_c2s.xrdp_clip_type = XRDP_CB_BITMAP;
++            g_clip_c2s.converted = 0; /* data may still be in the other format */
+             clipboard_send_data_request(CF_DIB);
+         }
+         return 0;
+@@ -2513,6 +2618,19 @@
+                 clipboard_send_data_response(g_clip_s2c.xrdp_clip_type,
+                                              g_clip_s2c.data + 14,
+                                              g_clip_s2c.total_bytes - 14);
++            }
++            else if (g_clip_s2c.type == g_image_png_atom)
++            {
++                if ((g_clip_s2c.total_bytes < 1) ||
++                        (g_cfg->restrict_outbound_clipboard & CLIP_RESTRICT_IMAGE))
++                {
++                    clipboard_send_data_response_failed();
++                }
++                else
++                {
++                    clipboard_send_data_response_for_image(g_clip_s2c.data,
++                                                           g_clip_s2c.total_bytes);
++                }
+             }
+             else if ((g_clip_s2c.type == XA_STRING) ||
+                      (g_clip_s2c.type == g_utf8_atom))
